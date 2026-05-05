@@ -33,8 +33,19 @@ ausgabe:
   xlsx_dateiname: "spiele.xlsx"
   html_dateiname: "index.html"
 
-# Akzentfarben für die HTML-Übersicht (Moerser-Grün)
+# Akzentfarben für die HTML-Übersicht
+# Abgeleitet aus dem Vereinslogo von MTV-Hockey
+# (https://www.moersertvhockey.de/) — Gelb-Schwarz-Schema:
+#   primaer    — leuchtendes Vereinsgelb (Logo-Hauptfarbe)
+#   hover      — Schwarz für Hover/Klick-Feedback
+#   text       — Schwarz für Fließtext (Logo-Konturen sind ebenfalls schwarz)
+#   akzent_hell— blasses Pastellgelb für Hero-Box-Hintergrund / Badges
+#   offen      — zart rosa für "Eintrag fehlt"-Spiele,
+#                klar abgegrenzt vom Vereinsgelb
 farben:
-  primaer: "#1e7e34"
+  primaer:     "#ffdd00"
+  hover:       "#000000"
+  text:        "#1a1a1a"
   hintergrund: "#ffffff"
-  akzent_hell: "#d4edda"
+  akzent_hell: "#fff8d6"
+  offen:       "#ffe0e0"

@@ -512,8 +512,18 @@ def spiele_zu_dataframe(spiele: list[Spiel]) -> pd.DataFrame:
              for s in spiele]
     df = pd.DataFrame(daten, columns=SPALTEN_REIHENFOLGE)
     if not df.empty:
-        # Sortierung: zuerst Datum, dann Uhrzeit
-        df = df.sort_values(["datum_iso", "uhrzeit"], na_position="last").reset_index(drop=True)
+        # Sortierung: zuerst Datum, dann Uhrzeit. Spiele ohne Datum
+        # (datum_iso == "") sollen ans Ende — leere Strings würden sonst
+        # als kleinster Wert ganz oben landen (na_position greift nur bei
+        # echten NaN). Deshalb Hilfsspalte mit 0/1 als primärer Sort-Key.
+        df["_kein_datum"] = df["datum_iso"].apply(
+            lambda x: 1 if not str(x).strip() else 0
+        )
+        df = (
+            df.sort_values(["_kein_datum", "datum_iso", "uhrzeit"])
+              .drop(columns=["_kein_datum"])
+              .reset_index(drop=True)
+        )
     df = df.rename(columns=SPALTEN_DEUTSCH)
     return df
 
@@ -575,6 +585,26 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
     template = env.get_template("index.html.j2")
     spiele = df.to_dict(orient="records")
 
+    # Status pro Spiel: drei Zustände statt zwei.
+    #   'gespielt' — Endergebnis liegt vor
+    #   'kommend'  — Datum heute oder in der Zukunft (oder gar kein Datum)
+    #                und kein Ergebnis
+    #   'offen'    — Datum in der Vergangenheit, aber kein Ergebnis
+    #                (typischerweise: jemand hat das Eintragen vergessen)
+    # Damit landen "vergessene" Spiele nicht mehr unter den kommenden.
+    heute_iso = heute.isoformat()
+
+    def _status(datum_iso: object, ergebnis: object) -> str:
+        if str(ergebnis or "").strip():
+            return "gespielt"
+        d = str(datum_iso or "").strip()
+        if d and d < heute_iso:
+            return "offen"
+        return "kommend"
+
+    for s in spiele:
+        s["_status"] = _status(s.get("Datum (ISO)"), s.get("Ergebnis"))
+
     # "Diese Woche": kommende 7 Tage, sortiert. Für die Hero-Box ganz oben.
     # Hier kürzen wir 'Moerser TV' → 'MTV' und hängen bei den U-Klassen das
     # Geschlechts-Präfix wieder dran (U10 + männlich → MU10), damit die
@@ -595,7 +625,6 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
 
     naechste_spiele: list[dict] = []
     if "Datum (ISO)" in df.columns:
-        heute_iso = heute.isoformat()
         ende_iso = (heute + timedelta(days=7)).isoformat()
         mask = (
             (df["Datum (ISO)"].astype(str) >= heute_iso)
