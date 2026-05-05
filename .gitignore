@@ -1,0 +1,30 @@
+# Generierte Exporte (werden bei jedem Lauf neu erstellt)
+exports/
+
+# Python-Caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# IDEs / Editoren
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Falls jemand virtuelle Umgebungen lokal anlegt
+.venv/
+venv/
+env/
+
+# Recherche-Reste, falls neue entstehen
+.recon_*
+
+# Claude-Code lokale Settings (nicht projekt-relevant)
+.claude/

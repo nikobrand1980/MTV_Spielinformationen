@@ -1,0 +1,40 @@
+# Konfiguration für den WHV-MTV-Spielplan-Scraper
+# Alles Variable hier, damit der Code stabil bleibt.
+
+verein:
+  # Anzeigename, taucht in HTML/iCal-Titeln auf
+  name: "Moerser TV"
+  kuerzel: "MTV"
+  # Slug aus der WHV-URL: /club/<slug>
+  slug: "moerser-turnverein-1850-mtv"
+  # Namensvarianten: nur als Anzeige-Hilfe, das Matching läuft sauber über den Slug
+  alternativ_namen:
+    - "Moerser TV"
+    - "MTV"
+    - "Moerser Turnverein"
+
+# Basis-URL des WHV
+basis_url: "https://whv.hockey.de"
+
+# Höfliches Scraping
+scraping:
+  # Neutraler Scraper-Alias mit Kontaktmöglichkeit (gemäß robots-Etikette)
+  user_agent: "MTV-Spielplan-Scraper/1.0 (Kontakt: scraper-info@nikobrand.de)"
+  # Pause zwischen zwei Requests in Sekunden
+  pause_sekunden: 1.0
+  # HTTP-Timeout pro Request
+  timeout_sekunden: 20
+  # Anzahl Retries bei 5xx oder Timeout (Exponential Backoff)
+  retries: 3
+
+# Ausgabe-Dateinamen (Pfade werden vom CLI-Argument --output relativ aufgelöst)
+ausgabe:
+  csv_dateiname: "spiele_gesamt.csv"
+  xlsx_dateiname: "spiele.xlsx"
+  html_dateiname: "index.html"
+
+# Akzentfarben für die HTML-Übersicht (Moerser-Grün)
+farben:
+  primaer: "#1e7e34"
+  hintergrund: "#ffffff"
+  akzent_hell: "#d4edda"
