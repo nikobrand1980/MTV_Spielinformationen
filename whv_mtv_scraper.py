@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import shutil
 import sys
 import time
 from dataclasses import dataclass, field
@@ -671,6 +672,13 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
         farben=farben,
     )
     pfad.write_text(ausgabe, encoding="utf-8")
+
+    # Vereinslogo daneben legen, damit <img src="logo.jpg"> im Header
+    # funktioniert (lokal beim Öffnen UND auf GitHub Pages).
+    # template_dir = ./templates → .parent = Projekt-Root → assets/logo.jpg
+    logo_quelle = template_dir.parent / "assets" / "logo.jpg"
+    if logo_quelle.exists():
+        shutil.copy2(logo_quelle, pfad.parent / "logo.jpg")
 
 
 # ---------------------------------------------------------------------------
