@@ -1,0 +1,63 @@
+name: Spielplan scrapen und auf Pages deployen
+
+# Wann läuft das Ding?
+on:
+  schedule:
+    # Täglich 06:00 UTC = 07:00 CET (Winter) / 08:00 CEST (Sommer).
+    # Cron-Felder: Minute Stunde Tag-im-Monat Monat Wochentag
+    - cron: "0 6 * * *"
+  # Erlaubt manuelles Auslösen über die GitHub-Actions-UI ("Run workflow")
+  workflow_dispatch:
+
+# Berechtigungen, die das deploy-pages-Action braucht
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Gleichzeitige Deploys vermeiden — der jüngste Lauf gewinnt.
+# 'cancel-in-progress: false' = laufendes Deploy nicht abwürgen,
+# nur in der Warteschlange neuere Läufe deduplizieren.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  # Schritt 1: Spielplan scrapen, Exports erzeugen
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Abhängigkeiten installieren
+        run: pip install -r requirements.txt
+
+      - name: WHV-Spielplan scrapen
+        # --saison auto: Halle in Nov-Feb, sonst Feld
+        run: python whv_mtv_scraper.py --saison auto --output ./exports
+
+      - name: Pages-Artifact aus exports/ bauen
+        # Lädt den ./exports-Ordner als statisches Site-Artifact hoch.
+        # index.html liegt direkt drin und wird Default-Entrypoint.
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./exports
+
+  # Schritt 2: Artifact auf GitHub Pages veröffentlichen
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Auf GitHub Pages deployen
+        id: deployment
+        uses: actions/deploy-pages@v4

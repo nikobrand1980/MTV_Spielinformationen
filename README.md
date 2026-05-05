@@ -146,6 +146,30 @@ python smoke_test.py
 Erwartet u.a.: 117 Mannschaften gefunden, 14 Spiele in der 1. VL Herren,
 7 gespielt + 7 kommend.
 
+## Automatischer Build und Veröffentlichung
+
+Auf GitHub läuft täglich um **06:00 UTC** (= 07:00 Winter / 08:00 Sommer)
+ein Workflow, der scraped und das Ergebnis auf GitHub Pages hochlädt:
+
+- **Workflow-Datei**: `.github/workflows/build-and-deploy.yml`
+- **Live-URL**: https://nikobrand1980.github.io/MTV_Spielinformationen/
+- **Manuell auslösen**: GitHub-Repo → *Actions* → *Spielplan scrapen und auf
+  Pages deployen* → *Run workflow*
+
+### Cron-Zeit ändern
+
+Die Zeile in der Workflow-Datei:
+```yaml
+- cron: "0 6 * * *"   # Minute Stunde Tag Monat Wochentag (alles UTC!)
+```
+Hilfsmittel zum Übersetzen: <https://crontab.guru>
+
+### Pages neu einrichten (falls je nötig)
+
+GitHub-Repo → *Settings* → *Pages* → *Source: GitHub Actions* auswählen.
+Der Workflow erwartet das — kein `gh-pages`-Branch und kein `/docs`-Ordner
+nötig.
+
 ## Bekannte Edge Cases (für Phase 2 zu testen)
 
 - Spiele ohne `--final`-Flag, die in der Vergangenheit liegen
