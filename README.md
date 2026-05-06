@@ -148,8 +148,14 @@ Erwartet u.a.: 117 Mannschaften gefunden, 14 Spiele in der 1. VL Herren,
 
 ## Automatischer Build und Veröffentlichung
 
-Auf GitHub läuft täglich um **06:00 UTC** (= 07:00 Winter / 08:00 Sommer)
-ein Workflow, der scraped und das Ergebnis auf GitHub Pages hochlädt:
+Auf GitHub läuft **zweimal täglich** ein Workflow, der scraped und das
+Ergebnis auf GitHub Pages hochlädt:
+
+- **04:37 UTC** = 06:37 Sommer / 05:37 Winter
+- **19:37 UTC** = 21:37 Sommer / 20:37 Winter
+
+Krumme Minuten, weil GitHub-Schedule-Läufe zur vollen Stunde
+gerne mal in der Spitzenlast verschluckt werden.
 
 - **Workflow-Datei**: `.github/workflows/build-and-deploy.yml`
 - **Live-URL**: https://nikobrand1980.github.io/MTV_Spielinformationen/
@@ -158,9 +164,10 @@ ein Workflow, der scraped und das Ergebnis auf GitHub Pages hochlädt:
 
 ### Cron-Zeit ändern
 
-Die Zeile in der Workflow-Datei:
+Die Zeilen in der Workflow-Datei:
 ```yaml
-- cron: "0 6 * * *"   # Minute Stunde Tag Monat Wochentag (alles UTC!)
+- cron: "37 4 * * *"    # Minute Stunde Tag Monat Wochentag (alles UTC!)
+- cron: "37 19 * * *"
 ```
 Hilfsmittel zum Übersetzen: <https://crontab.guru>
 

@@ -3,9 +3,13 @@ name: Spielplan scrapen und auf Pages deployen
 # Wann läuft das Ding?
 on:
   schedule:
-    # Täglich 06:00 UTC = 07:00 CET (Winter) / 08:00 CEST (Sommer).
-    # Cron-Felder: Minute Stunde Tag-im-Monat Monat Wochentag
-    - cron: "0 6 * * *"
+    # Zweimal täglich, krumme Minuten (volle Stunde = GitHub-Spitzenlast,
+    # da fallen Schedule-Läufe öfter aus).
+    # Cron-Felder: Minute Stunde Tag-im-Monat Monat Wochentag — alles UTC!
+    # 04:37 UTC = 06:37 CEST / 05:37 CET — frühmorgens vor den meisten Spielen
+    # 19:37 UTC = 21:37 CEST / 20:37 CET — abends nach den meisten Spielen
+    - cron: "37 4 * * *"
+    - cron: "37 19 * * *"
   # Erlaubt manuelles Auslösen über die GitHub-Actions-UI ("Run workflow")
   workflow_dispatch:
 
