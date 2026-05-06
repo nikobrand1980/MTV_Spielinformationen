@@ -242,12 +242,23 @@
         {% for s in naechste_spiele %}
           <li>
             <span class="tag">{{ s['_tag'] or s['Datum'][:s['Datum'].find(',')] }}</span>
-            <span class="zeit">{{ s['Uhrzeit'] or '—' }}</span>
-            <span class="match">
-              <strong>{{ s['_team_kurz'] }}</strong>
-              {% if s['_alter_kurz'] %} <span class="badge">{{ s['_alter_kurz'] }}</span>{% endif %}
-              · {{ s['_heim_kurz'] }} – {{ s['_gast_kurz'] }}
-            </span>
+            {% if s['_typ'] == 'gruppe' %}
+              {# Spielfest-Gruppe: U6/U8/U10 mit mehreren Begegnungen am Tag #}
+              <span class="zeit">ab {{ s['_zeit_ab'] }}</span>
+              <span class="match">
+                <strong>{{ s['_team_kurz'] }}</strong>
+                {% if s['_alter_kurz'] %} <span class="badge">{{ s['_alter_kurz'] }}</span>{% endif %}
+                <span class="badge">{{ s['_anzahl'] }} Spiele</span>
+                · {{ s['_gegner'] | join(' · ') }}
+              </span>
+            {% else %}
+              <span class="zeit">{{ s['Uhrzeit'] or '—' }}</span>
+              <span class="match">
+                <strong>{{ s['_team_kurz'] }}</strong>
+                {% if s['_alter_kurz'] %} <span class="badge">{{ s['_alter_kurz'] }}</span>{% endif %}
+                · {{ s['_heim_kurz'] }} – {{ s['_gast_kurz'] }}
+              </span>
+            {% endif %}
             <span class="ha">{{ s['H/A'] }}</span>
           </li>
         {% endfor %}

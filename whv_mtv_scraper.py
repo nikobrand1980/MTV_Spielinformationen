@@ -642,6 +642,65 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
             )
             naechste_spiele.append(s)
 
+    # Spielfest-Gruppierung für U6/U8/U10 — diese Klassen spielen meist
+    # 3-4 Begegnungen pro Tag im Turnierformat. In der Wochen-Box wird
+    # das zu einer Zeile zusammengefasst, wenn folgende vier Werte gleich
+    # sind: Datum, Teamname, Altersklasse, Geschlecht.
+    # Heim/Auswärts wird NICHT mit-gruppiert; bei gemischter H/A zeigt
+    # das Badge "gemischt" statt zwei getrennte Zeilen zu erzeugen.
+    KLEINKIND_AKS = {"U6", "U8", "U10"}
+
+    def _gegner(spiel: dict) -> str:
+        """Liefert den Gegner — die nicht-MTV-Seite der Begegnung."""
+        heim = str(spiel.get("Heim", ""))
+        gast = str(spiel.get("Gast", ""))
+        return gast if "Moerser TV" in heim else heim
+
+    einzelspiele: list[dict] = []
+    gruppen_buf: dict[tuple, list[dict]] = {}
+    for s in naechste_spiele:
+        if str(s.get("Altersklasse")) in KLEINKIND_AKS:
+            key = (
+                s.get("Datum (ISO)"),
+                s.get("Teamname"),
+                s.get("Altersklasse"),
+                s.get("Geschlecht"),
+            )
+            gruppen_buf.setdefault(key, []).append(s)
+        else:
+            s["_typ"] = "einzeln"
+            einzelspiele.append(s)
+
+    for items in gruppen_buf.values():
+        if len(items) == 1:
+            # Nur eine Begegnung → wie bisher als Einzelzeile rendern
+            items[0]["_typ"] = "einzeln"
+            einzelspiele.append(items[0])
+            continue
+        items.sort(key=lambda x: str(x.get("Uhrzeit") or ""))
+        has = {str(x.get("H/A") or "") for x in items}
+        einzelspiele.append({
+            "_typ":         "gruppe",
+            "Datum (ISO)":  items[0].get("Datum (ISO)"),
+            "Datum":        items[0].get("Datum"),
+            "Uhrzeit":      items[0].get("Uhrzeit"),
+            "_tag":         items[0]["_tag"],
+            "_zeit_ab":     str(items[0].get("Uhrzeit") or ""),
+            "_team_kurz":   items[0]["_team_kurz"],
+            "_alter_kurz":  items[0]["_alter_kurz"],
+            "_gegner":      [_gegner(x) for x in items],
+            "_anzahl":      len(items),
+            "H/A":          next(iter(has)) if len(has) == 1 else "gemischt",
+        })
+
+    # Neu sortieren — die Gruppen-Einträge müssen sich wieder
+    # chronologisch in die Liste einreihen.
+    einzelspiele.sort(key=lambda x: (
+        str(x.get("Datum (ISO)") or ""),
+        str(x.get("_zeit_ab") or x.get("Uhrzeit") or ""),
+    ))
+    naechste_spiele = einzelspiele
+
     def _werte(spalte: str) -> list[str]:
         if spalte not in df.columns:
             return []
