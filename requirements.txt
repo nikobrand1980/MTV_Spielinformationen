@@ -1,7 +1,11 @@
-requests>=2.31.0
-beautifulsoup4>=4.12.0
-lxml>=4.9.0
-pandas>=2.1.0
-openpyxl>=3.1.0
-jinja2>=3.1.0
-pyyaml>=6.0
+# Exakt gepinnt, damit der GitHub-Actions-Lauf reproduzierbar bleibt
+# (sonst zieht CI stillschweigend jede neue Major-Version).
+# Aktualisieren: Versionen hochsetzen, lokal `python smoke_test.py` laufen
+# lassen, dann committen.
+requests==2.33.1
+beautifulsoup4==4.14.3
+lxml==6.1.0
+pandas==3.0.2
+openpyxl==3.1.5
+jinja2==3.1.6
+pyyaml==6.0.3

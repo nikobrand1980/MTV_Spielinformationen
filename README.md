@@ -131,8 +131,9 @@ Drei Schritte:
 | `requests` + `BeautifulSoup` | WHV-Seite ist server-rendered, ~50 Requests, kein JS-Rendering nötig | Playwright (unnötiger Overhead) |
 | Single-File-Skript | Übersichtlich, leicht zu lesen | Multi-Module (Overengineering für MVP) |
 | `pandas` + `openpyxl` | Multi-Sheet-XLSX-Export ist trivial | Reines `csv`-Modul (zu wenig) |
-| `ics`-Library | Klein, einfach, aktiv gewartet | `icalendar` (mächtiger, aber sperriger) |
 | YAML-Config | Lesbar, kommentiert | TOML (auch fein, aber Spec sagt YAML) |
+| System-Font-Stack im HTML | Kein Google-Fonts-Abruf = kein DSGVO-Risiko (Besucher-IP ginge sonst an Google), schnellere Seite | Google Fonts remote (rechtlich heikel) oder woff2 selbst hosten (mehr Pflege) |
+| Gepinnte `requirements.txt` | CI installiert reproduzierbar dieselben Versionen | Nur Untergrenzen (CI zieht dann ungetestete neue Majors) |
 
 ## Test ohne Internet
 
@@ -145,6 +146,10 @@ python smoke_test.py
 
 Erwartet u.a.: 117 Mannschaften gefunden, 14 Spiele in der 1. VL Herren,
 7 gespielt + 7 kommend.
+
+Der Smoke-Test läuft auch im GitHub-Workflow **vor** dem Live-Scrape.
+Schlägt er fehl (z.B. weil eine Code-Änderung den Parser bricht), wird
+gar nicht erst gescraped und die alte Pages-Version bleibt online.
 
 ## Automatischer Build und Veröffentlichung
 

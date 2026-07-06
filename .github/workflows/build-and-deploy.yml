@@ -30,6 +30,9 @@ jobs:
   # Schritt 1: Spielplan scrapen, Exports erzeugen
   build:
     runs-on: ubuntu-latest
+    # Sicherheitsnetz: Normal-Lauf ~2 Min. Hängt etwas (Netzwerk o.ä.),
+    # bricht der Job hier ab statt beim GitHub-Default von 6 Stunden.
+    timeout-minutes: 15
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
@@ -42,6 +45,11 @@ jobs:
 
       - name: Abhängigkeiten installieren
         run: pip install -r requirements.txt
+
+      - name: Smoke-Test (offline gegen samples/)
+        # Fängt Parser-Regressionen ab, BEVOR live gescraped wird.
+        # Schlägt er fehl, bleibt die alte Pages-Version einfach stehen.
+        run: python smoke_test.py
 
       - name: WHV-Spielplan scrapen
         # --saison auto: Halle in Nov-Feb, sonst Feld
@@ -58,6 +66,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

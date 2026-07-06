@@ -4,11 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ verein }} – Spielplan</title>
-  <!-- Roboto als Fließtext-Schrift (wie die Vereins-Homepage). -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet"
-    href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap">
+  <!-- Bewusst KEINE Google-Fonts-Einbindung: Das Laden von fonts.googleapis.com
+       übermittelt die Besucher-IP an Google (DSGVO-Problem, LG München 2022).
+       Stattdessen System-Font-Stack — auf Android ist Roboto ohnehin der
+       Systemfont, andere Geräte nehmen ihren nativen Font. -->
   <style>
     :root {
       /* Farben aus dem Vereinslogo MTV-Hockey: Gelb #ffdd00 + Schwarz */
@@ -19,7 +18,8 @@
       --text:    {{ farben.text or "#1a1a1a" }};
       --offen:   {{ farben.offen or "#ffe0e0" }};
       --grau:    #f4f4f4;
-      --font-body: "Roboto", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --font-body: system-ui, -apple-system, "Segoe UI", Roboto,
+                   "Helvetica Neue", Arial, sans-serif;
     }
     * { box-sizing: border-box; }
     body {
@@ -241,7 +241,8 @@
       <ul>
         {% for s in naechste_spiele %}
           <li>
-            <span class="tag">{{ s['_tag'] or s['Datum'][:s['Datum'].find(',')] }}</span>
+            {# Fallback aufs volle Datum, falls das Kurz-Label mal leer ist #}
+            <span class="tag">{{ s['_tag'] or s['Datum'] }}</span>
             {% if s['_typ'] == 'gruppe' %}
               {# Spielfest-Gruppe: U6/U8/U10 mit mehreren Begegnungen am Tag #}
               <span class="zeit">ab {{ s['_zeit_ab'] }}</span>

@@ -56,7 +56,7 @@ demo_team = Team(
     saison_art="Feld",
     kategorie="Erwachsene",
 )
-spiele = parse_team_seite(team_html, demo_team, VEREINS_SLUG, BASIS_URL, "Moerser TV")
+spiele = parse_team_seite(team_html, demo_team, VEREINS_SLUG, BASIS_URL)
 print(f"Spiele extrahiert: {len(spiele)}")
 gespielt = sum(1 for s in spiele if s.gespielt)
 kommend = len(spiele) - gespielt

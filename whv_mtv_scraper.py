@@ -3,7 +3,7 @@
 
 Liest alle Mannschaften des Moerser TV von https://whv.hockey.de aus,
 holt pro Mannschaft den kompletten Saison-Spielplan und exportiert die
-Spiele als CSV, XLSX, HTML und iCal.
+Spiele als CSV, XLSX und HTML.
 
 Aufruf: python whv_mtv_scraper.py --saison auto --output ./exports
 """
@@ -56,10 +56,9 @@ class Team:
     liga_slug: str           # z.B. "whv-1-verbandsliga-feld-gruppe-c-herren-whv1vlch-6056"
     team_slug: str           # z.B. "moerser-tv-42794-2813"
     url: str                 # Vollständige URL zur Team-Seite
-    # Diese Felder fülle ich nach dem Parsen der Team-Seite (oder aus Slug):
+    # Diese Felder werden aus dem Saison-Slug abgeleitet:
     saison_art: str = ""     # "Feld" oder "Halle"
     kategorie: str = ""      # "Erwachsene" oder "Jugend" (aus Saison-Slug)
-    anzeigename: str = ""    # Kurzform "MTV Herren 1" o.ä. — fürs UI
 
 
 @dataclass
@@ -123,20 +122,25 @@ class WHVHttp:
             try:
                 resp = self.session.get(url, timeout=self.timeout)
                 self._letzter_request = time.monotonic()
-                # 4xx geben wir ungebremst weiter (Logikfehler)
-                if 500 <= resp.status_code < 600:
-                    raise requests.HTTPError(f"{resp.status_code} {resp.reason}")
-                resp.raise_for_status()
-                return resp.text
-            except (requests.RequestException, requests.HTTPError) as exc:
+                if resp.status_code < 400:
+                    return resp.text
+                if resp.status_code < 500:
+                    # 4xx = Logikfehler (z.B. falsche URL) — Retry bringt nichts
+                    raise RuntimeError(
+                        f"Konnte {url} nicht laden: {resp.status_code} {resp.reason}"
+                    )
+                # 5xx = Server-Problem → Retry lohnt sich
+                letzter_fehler = requests.HTTPError(f"{resp.status_code} {resp.reason}")
+            except requests.RequestException as exc:
+                # Netzwerkfehler / Timeout → Retry lohnt sich ebenfalls
                 letzter_fehler = exc
-                if versuch == self.retries:
-                    break
-                # Exponential Backoff: 1s, 2s, 4s, ...
-                backoff = 2 ** (versuch - 1)
-                logging.warning("GET %s fehlgeschlagen (Versuch %s/%s): %s — warte %ss",
-                                url, versuch, self.retries, exc, backoff)
-                time.sleep(backoff)
+            if versuch == self.retries:
+                break
+            # Exponential Backoff: 1s, 2s, 4s, ...
+            backoff = 2 ** (versuch - 1)
+            logging.warning("GET %s fehlgeschlagen (Versuch %s/%s): %s — warte %ss",
+                            url, versuch, self.retries, letzter_fehler, backoff)
+            time.sleep(backoff)
         raise RuntimeError(f"Konnte {url} nicht laden: {letzter_fehler}")
 
 
@@ -326,7 +330,7 @@ def _parse_ergebnis(time_wrapper: Tag) -> tuple[str, str]:
 
 
 def parse_team_seite(html: str, team: Team, vereins_slug: str,
-                     basis_url: str, anzeigename_verein: str) -> list[Spiel]:
+                     basis_url: str) -> list[Spiel]:
     """Aus dem Team-Seiten-HTML alle Spiele dieser Mannschaft parsen."""
     soup = BeautifulSoup(html, "lxml")
     spiele: list[Spiel] = []
@@ -576,7 +580,7 @@ def _tag_label(datum_iso: str, heute: date) -> str:
 
 
 def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
-                farben: dict, verein_anzeige: str,
+                farben: dict, verein_anzeige: str, verein_kuerzel: str,
                 generiert_am: datetime, heute: date) -> None:
     """Statische HTML-Übersicht via Jinja2."""
     env = Environment(
@@ -607,13 +611,13 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
         s["_status"] = _status(s.get("Datum (ISO)"), s.get("Ergebnis"))
 
     # "Diese Woche": kommende 7 Tage, sortiert. Für die Hero-Box ganz oben.
-    # Hier kürzen wir 'Moerser TV' → 'MTV' und hängen bei den U-Klassen das
-    # Geschlechts-Präfix wieder dran (U10 + männlich → MU10), damit die
-    # Wochenvorschau auf einen Blick lesbar ist.
+    # Hier kürzen wir den Vereinsnamen aufs Kürzel (z.B. 'Moerser TV' → 'MTV')
+    # und hängen bei den U-Klassen das Geschlechts-Präfix wieder dran
+    # (U10 + männlich → MU10), damit die Wochenvorschau lesbar bleibt.
     def _kurz(text: object) -> str:
         if text is None:
             return ""
-        return str(text).replace("Moerser TV", "MTV")
+        return str(text).replace(verein_anzeige, verein_kuerzel)
 
     def _alter_mit_geschlecht(ak: object, ges: object) -> str:
         ak_s = str(ak or "")
@@ -626,7 +630,9 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
 
     naechste_spiele: list[dict] = []
     if "Datum (ISO)" in df.columns:
-        ende_iso = (heute + timedelta(days=7)).isoformat()
+        # Exakt 7 Tage: heute + die nächsten 6 (sonst wären es 8 Tage,
+        # und der 8. Tag bekäme kein Mo–So-Label mehr).
+        ende_iso = (heute + timedelta(days=6)).isoformat()
         mask = (
             (df["Datum (ISO)"].astype(str) >= heute_iso)
             & (df["Datum (ISO)"].astype(str) <= ende_iso)
@@ -651,10 +657,10 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
     KLEINKIND_AKS = {"U6", "U8", "U10"}
 
     def _gegner(spiel: dict) -> str:
-        """Liefert den Gegner — die nicht-MTV-Seite der Begegnung."""
+        """Liefert den Gegner — die Nicht-Vereins-Seite der Begegnung."""
         heim = str(spiel.get("Heim", ""))
         gast = str(spiel.get("Gast", ""))
-        return gast if "Moerser TV" in heim else heim
+        return gast if verein_anzeige in heim else heim
 
     einzelspiele: list[dict] = []
     gruppen_buf: dict[tuple, list[dict]] = {}
@@ -836,8 +842,7 @@ def main() -> int:
             nicht_geladen.append(team)
             continue
         spiele = parse_team_seite(
-            html_text, team, verein_cfg["slug"],
-            config["basis_url"], verein_cfg["name"],
+            html_text, team, verein_cfg["slug"], config["basis_url"],
         )
         logging.info("  -> %s Spiele", len(spiele))
         alle_spiele.extend(spiele)
@@ -870,6 +875,7 @@ def main() -> int:
         template_dir=Path(__file__).parent / "templates",
         farben=farben_cfg,
         verein_anzeige=verein_cfg["name"],
+        verein_kuerzel=verein_cfg["kuerzel"],
         generiert_am=generiert_am,
         heute=heute,
     )
