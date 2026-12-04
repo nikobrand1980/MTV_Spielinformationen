@@ -5,8 +5,7 @@ Holt alle Mannschaften des Moerser TV und deren Spielpläne über die
 Daten-Schnittstelle (API) des Hockey-Portals und exportiert die Spiele
 als CSV, XLSX und HTML.
 
-Den Zugangsschlüssel liest das Skript bei jedem Lauf von der WHV-Webseite
-(Nutzung vom Verband erlaubt, siehe README).
+Den Zugangsschlüssel liest das Skript bei jedem Lauf von der WHV-Webseite.
 
 Aufruf: python whv_mtv_scraper.py --saison auto --output ./exports
 """
