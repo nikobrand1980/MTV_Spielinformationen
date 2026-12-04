@@ -37,8 +37,7 @@ pip install -r requirements.txt
 
 Seit dem Portal-Umbau am 24.11.2026 gibt es die Spieldaten nur noch mit
 Zugangsschlüssel. Das Skript liest dafür bei jedem Lauf den Schlüssel der
-WHV-Webseite aus. Die Abfrage ist uns erlaubt (Auskunft vom Dezember 2026),
-einen eigenen Schlüssel gibt es nicht. Einzurichten ist nichts; der Schlüssel
+WHV-Webseite aus. Einen eigenen Schlüssel gibt es nicht. Einzurichten ist nichts; der Schlüssel
 wird weder gespeichert noch ins Repo geschrieben.
 
 ## Bedienung
