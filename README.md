@@ -15,7 +15,7 @@ MTV_Spielinformationen/
 ├── smoke_test.py           # Offline-Test gegen samples/
 ├── templates/
 │   └── index.html.j2       # Jinja2-Template für die HTML-Übersicht
-├── samples/                # api_beispiel.json für den Test; HTML-Dateien = altes Portal
+├── samples/                # Beispieldaten für den Smoke-Test
 └── exports/                # Wird beim ersten Lauf angelegt
 ```
 

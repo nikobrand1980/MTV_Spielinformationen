@@ -26,6 +26,12 @@ concurrency:
   group: "pages"
   cancel-in-progress: false
 
+# GitHub-Rechner laufen in UTC. Damit Zeitstempel und "heute" auf der Seite
+# stimmen, deutsche Zeit setzen (Sommer-/Winterzeit automatisch).
+# Gilt NICHT für die Cron-Zeiten oben, die bleiben UTC.
+env:
+  TZ: Europe/Berlin
+
 jobs:
   # Schritt 1: Spielplan scrapen, Exports erzeugen
   build:
