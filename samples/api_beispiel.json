@@ -1,0 +1,42 @@
+{
+  "_hinweis": "Von Hand gebaute Beispieldaten. Feldnamen aus dem WHV-Frontend abgelesen, KEIN echter API-Mitschnitt.",
+  "/team": [
+    {"id": 53214, "name": "Moerser TV", "fieldType": "INDOOR", "leagueId": 2063},
+    {"id": 53214, "name": "Moerser TV", "fieldType": "INDOOR", "leagueId": 2063},
+    {"id": 60001, "name": "Moerser TV  2", "fieldType": "INDOOR", "leagueId": 3001},
+    {"id": 60002, "name": "Moerser TV", "fieldType": "OUTDOOR", "leagueId": 3002}
+  ],
+  "/league": [
+    {"id": 2063, "name": "WHV 1. Verbandsliga Halle Gruppe C Herren 2026/2027"},
+    {"id": 3001, "name": "WHV Verbandsliga Halle mU14 2026/2027"},
+    {"id": 3002, "name": "WHV Oberliga Feld Gruppe B Herren 2026/2027"},
+    {"id": 1999, "name": "WHV 1. Verbandsliga Halle Herren 2025/2026"}
+  ],
+  "/venue": [
+    {"id": 7, "locationName": "Münster, Freiherr-vom-Stein Gymnasium", "mapsLink": "https://maps.example/7"}
+  ],
+  "/match": [
+    {"id": 1, "leagueId": 2063, "status": 4, "homeTeamId": 900, "awayTeamId": 53214,
+     "homeTeamName": "Club Raffelberg 3", "awayTeamName": "Moerser TV",
+     "homeGoals": 4, "awayGoals": 10, "homeHTGoals": 1, "awayHTGoals": 3,
+     "scheduleDate": "2026-11-15", "scheduleTime": "12:00:00", "venueId": null},
+    {"id": 2, "leagueId": 2063, "status": 1, "homeTeamId": 901, "awayTeamId": 53214,
+     "homeTeamName": "THC Münster 3", "awayTeamName": "Moerser TV",
+     "scheduleDate": "2026-12-06", "scheduleTime": "10:00:00", "venueId": 7},
+    {"id": 3, "leagueId": 2063, "status": 7, "homeTeamId": 53214, "awayTeamId": 902,
+     "homeTeamName": "Moerser TV", "awayTeamName": "Abgesagter HC",
+     "scheduleDate": "2026-12-07", "scheduleTime": "17:00:00", "venueId": null},
+    {"id": 4, "leagueId": 1999, "status": 4, "homeTeamId": 53214, "awayTeamId": 903,
+     "homeTeamName": "Moerser TV", "awayTeamName": "Vorjahres HC",
+     "homeGoals": 1, "awayGoals": 0, "homeHTGoals": 0, "awayHTGoals": 0,
+     "scheduleDate": "2025-12-07", "scheduleTime": "17:00:00", "venueId": null},
+    {"id": 5, "leagueId": 3001, "status": 1, "homeTeamId": 60001, "awayTeamId": 904,
+     "homeTeamName": "Moerser TV  2", "awayTeamName": "Ohne Termin HC",
+     "scheduleDate": null, "scheduleTime": null, "venueId": null},
+    {"id": 7, "leagueId": 1999, "status": 7, "homeTeamId": 53214, "awayTeamId": 905,
+     "homeTeamName": "Moerser TV", "awayTeamName": "Falsches Jahr HC",
+     "scheduleDate": "2026-11-30", "scheduleTime": null, "venueId": null},
+    {"id": 6, "leagueId": 2063, "status": 0, "homeTeamId": null, "awayTeamId": 53214,
+     "homeTeamName": null, "awayTeamName": null, "scheduleDate": null, "venueId": null}
+  ]
+}

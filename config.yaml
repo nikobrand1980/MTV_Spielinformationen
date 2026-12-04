@@ -5,16 +5,13 @@ verein:
   # Anzeigename, taucht in HTML/iCal-Titeln auf
   name: "Moerser TV"
   kuerzel: "MTV"
-  # Slug aus der WHV-URL: /club/<slug>
-  slug: "moerser-turnverein-1850-mtv"
-  # Namensvarianten: nur als Anzeige-Hilfe, das Matching läuft sauber über den Slug
-  alternativ_namen:
-    - "Moerser TV"
-    - "MTV"
-    - "Moerser Turnverein"
+  # Vereinsnummer aus der WHV-URL: https://whv.hockey.de/club/<nummer>
+  club_id: 414
 
-# Basis-URL des WHV
+# Basis-URL des WHV (für Links zu den Spielseiten)
 basis_url: "https://whv.hockey.de"
+# Daten-Schnittstelle des Hockey-Portals
+api_url: "https://hydra-dhb.prod.sporting.rocks"
 
 # Höfliches Scraping
 scraping:

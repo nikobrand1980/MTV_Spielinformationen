@@ -1,80 +1,75 @@
-"""Offline-Smoke-Test gegen die gespeicherten samples/-HTML-Dateien.
+"""Offline-Smoke-Test: prüft die Auswertung ohne Internet und ohne API-Schlüssel.
 
-Damit prüfe ich Phase 1: greifen Vereinsseite-Parser und Team-Seiten-Parser
-ohne echten HTTP-Call und liefern plausible Ergebnisse?
+Statt der echten Schnittstelle antwortet eine Attrappe mit den Beispieldaten
+aus samples/api_beispiel.json. Schlägt ein assert fehl, bricht der
+GitHub-Workflow ab und die alte Seite bleibt online.
 """
+import json
+import tempfile
+from datetime import date, datetime
 from pathlib import Path
-from whv_mtv_scraper import (
-    parse_vereinsseite, parse_team_seite, Team,
-    saison_art_aus_slug, kategorie_aus_slug,
-    aktuelle_saison_patterns, filter_teams_nach_saison,
-)
-from datetime import date
 
-BASIS_URL = "https://whv.hockey.de"
-VEREINS_SLUG = "moerser-turnverein-1850-mtv"
-SAMPLES = Path(__file__).parent / "samples"
+import whv_mtv_scraper as w
 
-print("=" * 72)
-print("Test 1: Vereinsseite parsen")
-print("=" * 72)
-html = (SAMPLES / "vereinsseite_mtv.html").read_text(encoding="utf-8")
-teams = parse_vereinsseite(html, VEREINS_SLUG, BASIS_URL)
-print(f"Gefundene Mannschafts-Einträge insgesamt: {len(teams)}")
-saisons = sorted({t.saison_slug for t in teams})
-print(f"Verschiedene Saison-Slugs: {len(saisons)}")
-for s in saisons:
-    print(f"  - {s}")
-print()
-print(f"Beispiel-URLs (erste 3):")
-for t in teams[:3]:
-    print(f"  - {t.url}")
-# Diagnose: Sind alle 117 URLs wirklich verschieden, oder hab ich
-# einen Bug in der Deduplikation?
-print(f"Unique URLs: {len({t.url for t in teams})} von {len(teams)}")
+ORDNER = Path(__file__).parent
+DATEN = json.loads((ORDNER / "samples" / "api_beispiel.json").read_text(encoding="utf-8"))
+HEUTE = date(2026, 12, 4)
 
-print()
-print("=" * 72)
-print("Test 2: Saison-Filter für 2026-05-04 (Mai = Feldsaison)")
-print("=" * 72)
-heute = date(2026, 5, 4)
-for modus in ("auto", "feld", "halle", "beide"):
-    patterns = aktuelle_saison_patterns(modus, heute)
-    gefiltert = filter_teams_nach_saison(teams, modus, heute)
-    print(f"  {modus:6s} -> Patterns {patterns}  ->  {len(gefiltert)} Teams")
 
-print()
-print("=" * 72)
-print("Test 3: Team-Seite (1. Verbandsliga Herren) parsen")
-print("=" * 72)
-team_html = (SAMPLES / "team_seite_saison.html").read_text(encoding="utf-8")
-demo_team = Team(
-    saison_slug="feld-2025-2026",
-    liga_slug="whv-1-verbandsliga-feld-gruppe-c-herren-whv1vlch-6056",
-    team_slug="moerser-tv-42794-2813",
-    url=f"{BASIS_URL}/club/{VEREINS_SLUG}/feld-2025-2026/whv-1-verbandsliga-feld-gruppe-c-herren-whv1vlch-6056/moerser-tv-42794-2813",
-    saison_art="Feld",
-    kategorie="Erwachsene",
-)
-spiele = parse_team_seite(team_html, demo_team, VEREINS_SLUG, BASIS_URL)
-print(f"Spiele extrahiert: {len(spiele)}")
-gespielt = sum(1 for s in spiele if s.gespielt)
-kommend = len(spiele) - gespielt
-print(f"  davon gespielt:  {gespielt}")
-print(f"  davon kommend:   {kommend}")
+class FakeHttp(w.WHVHttp):
+    """Attrappe: filtert die Beispieldaten so, wie es die API tun würde."""
 
-print()
-print("Erstes gespieltes Spiel:")
-ersten = next((s for s in spiele if s.gespielt), None)
-if ersten:
-    for k in ("datum_text", "uhrzeit", "heim", "gast", "ergebnis", "halbzeit",
-              "ha_mtv", "liga", "altersklasse", "spielort", "quell_url"):
-        print(f"  {k:14s} = {getattr(ersten, k)!r}")
+    def get_json(self, pfad, parameter):
+        zeilen = DATEN[pfad]
+        if "ids" in parameter:
+            ids = parameter["ids"].split(",")
+            zeilen = [z for z in zeilen if str(z["id"]) in ids]
+        if "teamIds" in parameter:
+            t = parameter["teamIds"]
+            zeilen = [z for z in zeilen if t in (str(z["homeTeamId"]), str(z["awayTeamId"]))]
+        # Nur 2 Einträge pro Seite, damit auch das Blättern getestet wird
+        start = (parameter["page"] - 1) * 2
+        return {"data": zeilen[start:start + 2], "hasNext": start + 2 < len(zeilen)}
 
-print()
-print("Erstes kommendes Spiel:")
-ersten_k = next((s for s in spiele if not s.gespielt), None)
-if ersten_k:
-    for k in ("datum_text", "uhrzeit", "heim", "gast", "ergebnis",
-              "ha_mtv", "liga", "altersklasse", "spielort", "spielort_url", "quell_url"):
-        print(f"  {k:14s} = {getattr(ersten_k, k)!r}")
+
+http = FakeHttp("https://api.invalid", "kein-token", "test", 0, 1, 1)
+
+# 0) Schlüssel aus dem Seiten-HTML lesen
+assert w.lies_token('<div data-props="{&quot;token&quot;:&quot;abc&quot;}">') == "abc"
+
+# 1) Saison-Automatik und Mannschaften
+assert w.saison_arten("auto", HEUTE) == {"Halle"}
+assert w.saison_arten("auto", date(2026, 5, 4)) == {"Feld"}
+teams = w.lade_teams(http, 414, {"Halle"})
+assert [t.id for t in teams] == ["53214", "60001"], teams   # Feld raus, Dopplung raus
+assert len(w.lade_teams(http, 414, {"Feld", "Halle"})) == 3
+
+# 2) Spiele: Vorjahr und Platzhalter müssen rausfliegen
+spiele, fehler = w.lade_spiele(http, teams, "https://whv.hockey.de", HEUTE)
+nach_id = {s.quell_url.rsplit("/", 1)[1]: s for s in spiele}
+assert not fehler and sorted(nach_id) == ["1", "2", "3", "5"], sorted(nach_id)
+
+s = nach_id["1"]
+assert (s.ergebnis, s.halbzeit, s.ha_mtv, s.uhrzeit) == ("4 : 10", "1 : 3", "Auswärts", "")
+s = nach_id["2"]
+assert (s.datum_text, s.uhrzeit) == ("Sonntag, 06. Dezember 2026", "10:00")
+assert s.spielort.startswith("Münster") and s.altersklasse == "Herren" and not s.gespielt
+assert nach_id["3"].ergebnis == "abgesagt"
+s = nach_id["5"]
+assert (s.mannschaft, s.altersklasse, s.geschlecht) == ("Moerser TV 2", "U14", "männlich")
+
+# 3) Exporte laufen durch, Absagen stehen nicht in der Wochenvorschau
+with tempfile.TemporaryDirectory() as tmp:
+    ziel = Path(tmp)
+    df = w.spiele_zu_dataframe(spiele)
+    w.export_csv(df, ziel / "t.csv")
+    w.export_xlsx(df, ziel / "t.xlsx")
+    farben = w.lade_config(ORDNER / "config.yaml")["farben"]
+    w.export_html(df, ziel / "index.html", ORDNER / "templates", farben,
+                  "Moerser TV", "MTV", datetime(2026, 12, 4), HEUTE)
+    html = (ziel / "index.html").read_text(encoding="utf-8")
+    vorschau = html.split('class="filter-bar"')[0]
+    assert "THC Münster 3" in vorschau and "Abgesagter HC" not in vorschau
+    assert "Abgesagter HC" in html
+
+print(f"Smoke-Test OK: {len(teams)} Mannschaften, {len(spiele)} Spiele")

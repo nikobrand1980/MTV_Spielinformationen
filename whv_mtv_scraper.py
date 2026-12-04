@@ -1,41 +1,48 @@
 #!/usr/bin/env python3
 """WHV-MTV-Spielplan-Scraper.
 
-Liest alle Mannschaften des Moerser TV von https://whv.hockey.de aus,
-holt pro Mannschaft den kompletten Saison-Spielplan und exportiert die
-Spiele als CSV, XLSX und HTML.
+Holt alle Mannschaften des Moerser TV und deren Spielpläne über die
+Daten-Schnittstelle (API) des Hockey-Portals und exportiert die Spiele
+als CSV, XLSX und HTML.
+
+Den Zugangsschlüssel liest das Skript bei jedem Lauf von der WHV-Webseite
+(Nutzung vom Verband erlaubt, siehe README).
 
 Aufruf: python whv_mtv_scraper.py --saison auto --output ./exports
 """
 from __future__ import annotations
 
 import argparse
+import html
+import json
 import logging
 import re
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterable
 
 import pandas as pd
 import requests
 import yaml
-from bs4 import BeautifulSoup, Tag
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 # ---------------------------------------------------------------------------
 # Konstanten
 # ---------------------------------------------------------------------------
 
-# Deutsche Monatsnamen → Monatszahl, fürs Datum-Parsen ("31. August 2025")
-DEUTSCHE_MONATE: dict[str, int] = {
-    "Januar": 1, "Februar": 2, "März": 3, "April": 4,
-    "Mai": 5, "Juni": 6, "Juli": 7, "August": 8,
-    "September": 9, "Oktober": 10, "November": 11, "Dezember": 12,
-}
+# Fürs Anzeigedatum ("Sonntag, 06. Dezember 2026")
+WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag",
+              "Freitag", "Samstag", "Sonntag"]
+MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
+          "August", "September", "Oktober", "November", "Dezember"]
+
+# Spielstatus-Codes, abgelesen aus dem Frontend-Code der WHV-Seite
+STATUS_BEENDET = {4, 5, 6}
+STATUS_ABGESAGT = 7
+TEXT_ABGESAGT = "abgesagt"
 
 # Regex zur Erkennung der Altersklasse aus dem Liga-Namen.
 # Wichtig: keine rechte Wortgrenze — "Seniorenliga" muss "Senioren" liefern.
@@ -51,66 +58,85 @@ ALTERSKLASSE_REGEX = re.compile(
 
 @dataclass
 class Team:
-    """Eine MTV-Mannschaft in einer bestimmten Saison + Liga."""
-    saison_slug: str         # z.B. "feld-2025-2026"
-    liga_slug: str           # z.B. "whv-1-verbandsliga-feld-gruppe-c-herren-whv1vlch-6056"
-    team_slug: str           # z.B. "moerser-tv-42794-2813"
-    url: str                 # Vollständige URL zur Team-Seite
-    # Diese Felder werden aus dem Saison-Slug abgeleitet:
-    saison_art: str = ""     # "Feld" oder "Halle"
-    kategorie: str = ""      # "Erwachsene" oder "Jugend" (aus Saison-Slug)
+    """Eine MTV-Mannschaft."""
+    id: str                  # z.B. "53214" (auch in der URL: /team/53214)
+    name: str                # z.B. "Moerser TV 2"
+    saison_art: str          # "Feld" oder "Halle"
+    liga_id: int | None      # Verweis auf die Liga
+    liga: str = ""           # z.B. "WHV 1. Verbandsliga Halle Gruppe C Herren 2026/2027"
 
 
 @dataclass
 class Spiel:
     """Ein einzelnes Spiel des MTV."""
-    datum_iso: str = ""             # "2025-08-31" (sortierbar)
-    datum_text: str = ""            # "Sonntag, 31. August 2025" (Anzeige)
-    uhrzeit: str = ""               # "12:00" oder leer (bei vergangenen)
-    heim: str = ""                  # "Crefelder SV"
+    datum_iso: str = ""             # "2026-12-06" (sortierbar)
+    datum_text: str = ""            # "Sonntag, 06. Dezember 2026" (Anzeige)
+    uhrzeit: str = ""               # "10:00" oder leer (bei vergangenen)
+    heim: str = ""                  # "THC Münster 3"
     gast: str = ""                  # "Moerser TV"
-    liga: str = ""                  # "WHV 1. Verbandsliga Feld Gruppe C Herren"
-    altersklasse: str = ""          # "Herren" / "WU14" / ...
+    liga: str = ""                  # Liganame
+    altersklasse: str = ""          # "Herren" / "U14" / ...
     saison_art: str = ""            # "Feld" / "Halle"
-    saison_slug: str = ""           # "feld-2025-2026"
-    spielort: str = ""              # "Bezirkssportanlage Mitte" (leer bei vergangenen)
+    spielort: str = ""              # leer bei vergangenen Spielen
     spielort_url: str = ""          # Google-Maps-Link (leer bei vergangenen)
-    ergebnis: str = ""               # "5 : 1" oder leer
-    halbzeit: str = ""               # "2 : 0" oder leer
-    ha_mtv: str = ""                 # "Heim" / "Auswärts"
-    mannschaft: str = ""             # MTV-Vereinsname (z.B. "Moerser TV 2") — Kurzanzeige
-    mannschaft_label: str = ""       # Eindeutiger Bezeichner: "<Verein> | <Liga>"
-    team_slug: str = ""              # Technische Team-ID aus der WHV-URL — global eindeutig
-    geschlecht: str = ""             # "männlich" / "weiblich" / "" (aus Altersklasse abgeleitet)
-    quell_url: str = ""              # Link zum Spielbericht/Liveticker
-    gespielt: bool = False           # True, wenn ein Endergebnis vorliegt
+    ergebnis: str = ""              # "5 : 1", "abgesagt" oder leer
+    halbzeit: str = ""              # "2 : 0" oder leer
+    ha_mtv: str = ""                # "Heim" / "Auswärts"
+    mannschaft: str = ""            # MTV-Teamname (z.B. "Moerser TV 2")
+    mannschaft_label: str = ""      # Eindeutiger Bezeichner: "<Team> | <Liga>"
+    team_slug: str = ""             # Team-ID aus dem Portal — eindeutig
+    geschlecht: str = ""            # "männlich" / "weiblich" / ""
+    quell_url: str = ""             # Link zur Spielseite
+    gespielt: bool = False          # True, wenn ein Endergebnis vorliegt
 
 
 # ---------------------------------------------------------------------------
-# HTTP: höflicher Scraper mit Pause + Retry
+# HTTP: höflicher API-Client mit Pause + Retry
 # ---------------------------------------------------------------------------
+
+def lies_token(seite: str) -> str:
+    """Zieht den API-Schlüssel aus dem HTML der Vereinsseite.
+
+    Er steht dort als JSON im Attribut data-props="{...}".
+    """
+    for props in re.findall(r'data-props="([^"]*)"', seite):
+        token = json.loads(html.unescape(props)).get("token")
+        if token:
+            return token
+    raise RuntimeError("Kein API-Schlüssel auf der Vereinsseite gefunden — "
+                       "hat sich die WHV-Seite geändert?")
+
+
+def hole_token(url: str, user_agent: str, timeout: int) -> str:
+    """Lädt die Vereinsseite und liest den Schlüssel aus (wird nie gespeichert)."""
+    try:
+        resp = requests.get(url, headers={"User-Agent": user_agent}, timeout=timeout)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Vereinsseite nicht erreichbar: {exc}") from exc
+    return lies_token(resp.text)
+
 
 class WHVHttp:
-    """HTTP-Client mit User-Agent, Rate-Limit und Exponential Backoff.
+    """API-Client mit User-Agent, Rate-Limit und Exponential Backoff."""
 
-    Ich nutze requests (statt httpx/async) weil die Anzahl Requests klein
-    ist (~55) und sich Synchron-Code hier viel einfacher liest.
-    """
-
-    def __init__(self, basis_url: str, user_agent: str,
+    def __init__(self, api_url: str, token: str, user_agent: str,
                  pause_sekunden: float, timeout: int, retries: int):
-        self.basis_url = basis_url.rstrip("/")
+        self.api_url = api_url.rstrip("/")
         self.pause = pause_sekunden
         self.timeout = timeout
         self.retries = retries
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": user_agent})
+        self.session.headers.update({
+            "User-Agent": user_agent,
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+        })
         self._letzter_request: float = 0.0
 
-    def get(self, pfad_oder_url: str) -> str:
-        """Lädt eine Seite und gibt das HTML als Text zurück."""
-        url = (pfad_oder_url if pfad_oder_url.startswith("http")
-               else f"{self.basis_url}{pfad_oder_url}")
+    def get_json(self, pfad: str, parameter: dict) -> dict:
+        """Ruft einen API-Pfad ab und gibt das JSON als dict zurück."""
+        url = f"{self.api_url}{pfad}"
 
         # Mindest-Pause zwischen zwei Requests einhalten
         wartezeit = self.pause - (time.monotonic() - self._letzter_request)
@@ -120,14 +146,19 @@ class WHVHttp:
         letzter_fehler: Exception | None = None
         for versuch in range(1, self.retries + 1):
             try:
-                resp = self.session.get(url, timeout=self.timeout)
+                resp = self.session.get(url, params=parameter, timeout=self.timeout)
                 self._letzter_request = time.monotonic()
                 if resp.status_code < 400:
-                    return resp.text
-                if resp.status_code < 500:
-                    # 4xx = Logikfehler (z.B. falsche URL) — Retry bringt nichts
+                    return resp.json()
+                if resp.status_code in (401, 403):
                     raise RuntimeError(
-                        f"Konnte {url} nicht laden: {resp.status_code} {resp.reason}"
+                        f"Zugriff auf {pfad} verweigert ({resp.status_code}) — "
+                        "Schlüssel ungültig oder Erlaubnis entzogen?"
+                    )
+                if resp.status_code < 500:
+                    # 4xx = Logikfehler (z.B. falscher Pfad) — Retry bringt nichts
+                    raise RuntimeError(
+                        f"Konnte {pfad} nicht laden: {resp.status_code} {resp.reason}"
                     )
                 # 5xx = Server-Problem → Retry lohnt sich
                 letzter_fehler = requests.HTTPError(f"{resp.status_code} {resp.reason}")
@@ -139,68 +170,78 @@ class WHVHttp:
             # Exponential Backoff: 1s, 2s, 4s, ...
             backoff = 2 ** (versuch - 1)
             logging.warning("GET %s fehlgeschlagen (Versuch %s/%s): %s — warte %ss",
-                            url, versuch, self.retries, letzter_fehler, backoff)
+                            pfad, versuch, self.retries, letzter_fehler, backoff)
             time.sleep(backoff)
-        raise RuntimeError(f"Konnte {url} nicht laden: {letzter_fehler}")
+        raise RuntimeError(f"Konnte {pfad} nicht laden: {letzter_fehler}")
+
+    def get_liste(self, pfad: str, parameter: dict) -> list[dict]:
+        """Holt eine Liste komplett — die API liefert sie seitenweise."""
+        eintraege: list[dict] = []
+        seite = 1
+        while True:
+            antwort = self.get_json(pfad, {**parameter, "page": seite, "limit": 100})
+            eintraege.extend(antwort["data"])
+            if not antwort.get("hasNext"):
+                return eintraege
+            seite += 1
+
+    def get_nach_id(self, pfad: str, ids: set, **parameter) -> dict:
+        """Schlägt mehrere IDs auf einmal nach → {id: Eintrag}."""
+        sortiert = sorted(i for i in ids if i is not None)
+        ergebnis: dict = {}
+        # In 100er-Blöcken, damit die URL nicht zu lang wird
+        for start in range(0, len(sortiert), 100):
+            block = ",".join(str(i) for i in sortiert[start:start + 100])
+            for eintrag in self.get_liste(pfad, {"ids": block, **parameter}):
+                ergebnis[eintrag["id"]] = eintrag
+        return ergebnis
 
 
 # ---------------------------------------------------------------------------
-# Helper: Datum, Saison, Slugs
+# Helper: Datum, Saison, Altersklasse
 # ---------------------------------------------------------------------------
 
-def parse_deutsches_datum(text: str) -> date | None:
-    """Parst 'Sonntag, 31. August 2025' → date(2025, 8, 31)."""
-    if not text:
-        return None
-    treffer = re.search(r"(\d{1,2})\.\s+(\w+)\s+(\d{4})", text)
-    if not treffer:
-        return None
-    tag = int(treffer.group(1))
-    monat_name = treffer.group(2)
-    jahr = int(treffer.group(3))
-    monat = DEUTSCHE_MONATE.get(monat_name)
-    if monat is None:
-        return None
-    try:
-        return date(jahr, monat, tag)
-    except ValueError:
-        return None
+def _norm(text: str | None) -> str:
+    """Mehrfache Leerzeichen zusammenfassen ('Moerser TV  2' → 'Moerser TV 2')."""
+    return re.sub(r"\s+", " ", text or "").strip()
 
 
-def aktuelle_saison_patterns(saison_mode: str, heute: date) -> list[str]:
-    """Welche Saison-Slug-Präfixe sind für den Modus aktuell relevant?
+def datum_als_text(d: date) -> str:
+    """date(2026, 12, 6) → 'Sonntag, 06. Dezember 2026'."""
+    return f"{WOCHENTAGE[d.weekday()]}, {d.day:02d}. {MONATE[d.month - 1]} {d.year}"
 
-    Erwachsenen-Saisons heißen 'feld-JJJJ-JJJJ' bzw. 'halle-JJJJ-JJJJ-...'.
-    Jugend-Feldsaisons heißen 'feld-JJJJ-jugend' (im Kalenderjahr).
-    Jugend-Hallensaisons stecken im 'halle-JJJJ-JJJJ-jugend'-Schema mit drin.
-    """
-    jahr, monat = heute.year, heute.month
-    # Saisonjahr-Anfang für Saisons der Form JJJJ-JJJJ
-    saison_jahr_start = jahr - 1 if monat <= 6 else jahr
 
-    feld_patterns = [
-        f"feld-{saison_jahr_start}-{saison_jahr_start + 1}",  # Erwachsene
-        f"feld-{jahr}-jugend",                                  # Jugend (Kalenderjahr)
-    ]
-    halle_patterns = [
-        f"halle-{saison_jahr_start}-{saison_jahr_start + 1}",  # Erwachsene + Jugend
-    ]
-
+def saison_arten(saison_mode: str, heute: date) -> set[str]:
+    """Welche Saison-Arten sind für den Modus gewünscht?"""
     if saison_mode == "auto":
         # Nov–Feb = Halle, sonst Feld (siehe README)
-        return halle_patterns if (monat >= 11 or monat <= 2) else feld_patterns
-    if saison_mode == "feld":
-        return feld_patterns
-    if saison_mode == "halle":
-        return halle_patterns
-    if saison_mode == "beide":
-        return feld_patterns + halle_patterns
-    raise ValueError(f"Unbekannter Saison-Modus: {saison_mode}")
+        return {"Halle"} if (heute.month >= 11 or heute.month <= 2) else {"Feld"}
+    return {"feld": {"Feld"}, "halle": {"Halle"}, "beide": {"Feld", "Halle"}}[saison_mode]
 
 
-def saison_passt(team: Team, patterns: list[str]) -> bool:
-    """Prüft, ob der Saison-Slug eines Teams zu einem der Patterns passt."""
-    return any(team.saison_slug.startswith(p) for p in patterns)
+def saison_zeitraum(saison_art: str, altersklasse: str, heute: date) -> tuple[date, date]:
+    """Von wann bis wann läuft die aktuelle Saison?
+
+    Jugend-Feld läuft im Kalenderjahr, alles andere von Juli bis Juni.
+    """
+    if saison_art == "Feld" and altersklasse.startswith("U"):
+        return date(heute.year, 1, 1), date(heute.year, 12, 31)
+    start = heute.year - 1 if heute.month <= 6 else heute.year
+    return date(start, 7, 1), date(start + 1, 6, 30)
+
+
+def in_aktueller_saison(spiel: Spiel, heute: date) -> bool:
+    """Sortiert Spiele aus Vorjahren aus."""
+    von, bis = saison_zeitraum(spiel.saison_art, spiel.altersklasse, heute)
+    # Steht die Saison im Liganamen ("... 2025/2026"), muss sie passen. Fängt
+    # Vorjahresspiele ab, die beim WHV mit falschem Jahr eingetragen sind.
+    saison = re.search(r"(20\d\d)/20\d\d", spiel.liga)
+    if saison and int(saison.group(1)) != von.year:
+        return False
+    if spiel.datum_iso:
+        return von.isoformat() <= spiel.datum_iso <= bis.isoformat()
+    # Noch kein Termin: dann muss das Saisonjahr im Liganamen stehen
+    return str(von.year) in spiel.liga
 
 
 def parse_altersklasse_geschlecht(liga_name: str) -> tuple[str, str]:
@@ -218,7 +259,7 @@ def parse_altersklasse_geschlecht(liga_name: str) -> tuple[str, str]:
     raw = treffer.group(1)
 
     # U-Klassen: M/W ist Geschlechts-Präfix, NICHT Teil der Altersklasse
-    m = re.match(r"^([mwMW])(U\d+)$", raw)
+    m = re.match(r"^([mwMW])(U\d+)$", raw, re.IGNORECASE)
     if m:
         geschl = "männlich" if m.group(1).lower() == "m" else "weiblich"
         return m.group(2).upper(), geschl
@@ -233,225 +274,87 @@ def parse_altersklasse_geschlecht(liga_name: str) -> tuple[str, str]:
     return altersklasse, geschlecht_map.get(altersklasse, "")
 
 
-def saison_art_aus_slug(saison_slug: str) -> str:
-    """'feld-...' → 'Feld', 'halle-...' → 'Halle'."""
-    if saison_slug.startswith("feld"):
-        return "Feld"
-    if saison_slug.startswith("halle"):
-        return "Halle"
-    return ""
-
-
-def kategorie_aus_slug(saison_slug: str) -> str:
-    """Erwachsene oder Jugend aus dem Saison-Slug ableiten."""
-    if "jugend" in saison_slug:
-        return "Jugend"
-    return "Erwachsene"
-
-
 # ---------------------------------------------------------------------------
-# Parser: Vereinsseite → Team-Liste
+# API-Daten → Mannschaften und Spiele
 # ---------------------------------------------------------------------------
 
-# Regex auf den Team-Link: /club/<vereins-slug>/<saison-slug>/<liga-slug>/<team-slug>
-def team_link_pattern(vereins_slug: str) -> re.Pattern[str]:
-    return re.compile(
-        rf"^/club/{re.escape(vereins_slug)}/([^/]+)/([^/]+)/([^/?#]+)$"
+def lade_teams(http: WHVHttp, club_id: int, arten: set[str]) -> list[Team]:
+    """Alle Mannschaften des Vereins für die gewünschten Saison-Arten."""
+    feldtypen = {"OUTDOOR": "Feld", "INDOOR": "Halle"}
+    teams: dict[str, Team] = {}   # dict statt Liste: entfernt doppelte IDs
+    for t in http.get_liste("/team", {"clubId": club_id, "active": "true", "locale": "de"}):
+        art = feldtypen.get(t.get("fieldType"), "")
+        if art in arten:
+            teams.setdefault(str(t["id"]), Team(
+                id=str(t["id"]), name=_norm(t.get("name")),
+                saison_art=art, liga_id=t.get("leagueId"),
+            ))
+    ligen = http.get_nach_id("/league", {t.liga_id for t in teams.values()}, locale="de")
+    for t in teams.values():
+        t.liga = _norm(ligen.get(t.liga_id, {}).get("name"))
+    return list(teams.values())
+
+
+def baue_spiel(m: dict, team: Team, ligen: dict, orte: dict, basis_url: str) -> Spiel:
+    """Ein Spiel aus der API in unser Spiel-Objekt übersetzen."""
+    spiel = Spiel(
+        heim=_norm(m.get("homeTeamName")),
+        gast=_norm(m.get("awayTeamName")),
+        liga=_norm(ligen.get(m.get("leagueId"), {}).get("name")) or team.liga,
+        saison_art=team.saison_art,
+        team_slug=team.id,
+        # Über die Team-ID, nicht den Namen: so stimmt's auch bei MTV 1 gegen MTV 2
+        ha_mtv="Heim" if str(m.get("homeTeamId")) == team.id else "Auswärts",
+        quell_url=f"{basis_url}/match/{m['id']}",
     )
+    spiel.altersklasse, spiel.geschlecht = parse_altersklasse_geschlecht(spiel.liga)
+    spiel.mannschaft = spiel.heim if spiel.ha_mtv == "Heim" else spiel.gast
+    # Viele MTV-Teams heißen schlicht "Moerser TV" — erst die Liga macht sie eindeutig
+    spiel.mannschaft_label = f"{spiel.mannschaft} | {spiel.liga}"
+
+    if m.get("scheduleDate"):
+        d = date.fromisoformat(m["scheduleDate"][:10])
+        spiel.datum_iso, spiel.datum_text = d.isoformat(), datum_als_text(d)
+
+    status = m.get("status")
+    if status in STATUS_BEENDET:
+        spiel.gespielt = True
+        spiel.ergebnis = f"{m['homeGoals']} : {m['awayGoals']}"
+        if m.get("homeHTGoals") is not None and not m.get("shootout"):
+            spiel.halbzeit = f"{m['homeHTGoals']} : {m['awayHTGoals']}"
+        return spiel
+
+    # Uhrzeit und Ort interessieren nur bei Spielen, die noch kommen
+    if status == STATUS_ABGESAGT:
+        spiel.ergebnis = TEXT_ABGESAGT
+    spiel.uhrzeit = (m.get("scheduleTime") or "")[:5]
+    ort = orte.get(m.get("venueId"), {})
+    spiel.spielort = _norm(ort.get("locationName") or m.get("locationName"))
+    spiel.spielort_url = ort.get("mapsLink") or m.get("mapsLink") or ""
+    return spiel
 
 
-def parse_vereinsseite(html: str, vereins_slug: str, basis_url: str) -> list[Team]:
-    """Aus dem Vereinsseiten-HTML alle Mannschaften extrahieren.
-
-    Wir ziehen alle <a href="/club/<verein>/<saison>/<liga>/<team>">-Links und
-    deduplizieren über die Team-URL.
-    """
-    soup = BeautifulSoup(html, "lxml")
-    pattern = team_link_pattern(vereins_slug)
-    gesehen: set[str] = set()
-    teams: list[Team] = []
-
-    for a in soup.find_all("a", href=True):
-        href: str = a["href"]
-        match = pattern.match(href)
-        if not match:
+def lade_spiele(http: WHVHttp, teams: list[Team], basis_url: str,
+                heute: date) -> tuple[list[Spiel], list[Team]]:
+    """Spielpläne aller Teams holen → (Spiele, nicht abrufbare Teams)."""
+    roh: list[tuple[Team, dict]] = []
+    nicht_geladen: list[Team] = []
+    for i, team in enumerate(teams, start=1):
+        logging.info("[%s/%s] Lade Spielplan: %s | %s", i, len(teams), team.name, team.liga)
+        try:
+            matches = http.get_liste("/match", {"teamIds": team.id})
+        except RuntimeError as exc:
+            logging.error("  -> Spielplan konnte nicht geladen werden: %s", exc)
+            nicht_geladen.append(team)
             continue
-        if href in gesehen:
-            continue
-        gesehen.add(href)
+        # Ohne Heim-Team = Platzhalter (z.B. noch offene Endrunde)
+        roh.extend((team, m) for m in matches if m.get("homeTeamName"))
 
-        saison_slug, liga_slug, team_slug = match.groups()
-        teams.append(Team(
-            saison_slug=saison_slug,
-            liga_slug=liga_slug,
-            team_slug=team_slug,
-            url=basis_url + href,
-            saison_art=saison_art_aus_slug(saison_slug),
-            kategorie=kategorie_aus_slug(saison_slug),
-        ))
-
-    return teams
-
-
-# ---------------------------------------------------------------------------
-# Parser: Team-Seite → Spielplan einer Mannschaft
-# ---------------------------------------------------------------------------
-
-def _norm(text: str | None) -> str:
-    """Whitespace normalisieren: alle Folgen aus \\s+ → ein Leerzeichen, getrimmt.
-
-    Hintergrund: Im WHV-HTML kommen vereinzelt Doppel-/Tab-Leerzeichen in
-    Vereinsnamen vor (z.B. 'Moerser TV  2'). Ohne Normalisierung wird das
-    intern als anderes Team behandelt.
-    """
-    if not text:
-        return ""
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _text(tag: Tag | None) -> str:
-    """Sicheres get_text(strip=True) auch für None — inkl. Whitespace-Normalisierung."""
-    return _norm(tag.get_text(" ", strip=True)) if tag else ""
-
-
-def _parse_ergebnis(time_wrapper: Tag) -> tuple[str, str]:
-    """Aus '<div ...time-wrapper--final> 5 : 1 <span>2 : 0</span> </div>'
-    → ('5 : 1', '2 : 0'). Falls keine Halbzeit gefunden: zweites Element leer.
-    """
-    halbzeit = _text(time_wrapper.find("span"))
-    # Endstand ist der Plaintext im Wrapper ohne den Halbzeit-Span
-    voll_text = time_wrapper.get_text(" ", strip=True)
-    if halbzeit:
-        voll_text = voll_text.replace(halbzeit, "").strip()
-    # Auf "X : Y"-Muster reduzieren, falls noch Reste übrig sind
-    treffer = re.search(r"\d+\s*:\s*\d+", voll_text)
-    endstand = treffer.group(0) if treffer else ""
-    return endstand, halbzeit
-
-
-def parse_team_seite(html: str, team: Team, vereins_slug: str,
-                     basis_url: str) -> list[Spiel]:
-    """Aus dem Team-Seiten-HTML alle Spiele dieser Mannschaft parsen."""
-    soup = BeautifulSoup(html, "lxml")
-    spiele: list[Spiel] = []
-
-    # Auf Team-Seiten taucht jedes Spiel als '__table-row' auf, davor steht ein
-    # 'schedule-lite__title' mit dem Datum. Ein Datum gilt für alle folgenden
-    # Rows bis zum nächsten Title.
-    container = soup.find("div", class_="table-schedule-condensed__table")
-    if not container:
-        return spiele
-
-    aktuelles_datum_text = ""
-    aktuelles_datum_iso = ""
-
-    for kind in container.children:
-        if not isinstance(kind, Tag):
-            continue
-        klassen = kind.get("class", [])
-        if "schedule-lite__title" in klassen:
-            aktuelles_datum_text = kind.get_text(strip=True)
-            datum_obj = parse_deutsches_datum(aktuelles_datum_text)
-            aktuelles_datum_iso = datum_obj.isoformat() if datum_obj else ""
-            continue
-        if "table-schedule-condensed__table-row" not in klassen:
-            continue
-
-        # Zellen suchen
-        heim_link = kind.select_one(".table-schedule-condensed__country--left a")
-        gast_link = kind.select_one(".table-schedule-condensed__country--right a")
-        time_wrapper = kind.select_one(".table-schedule-condensed__time-wrapper")
-        liga_cell = kind.select_one(".table-schedule-condensed__table-cell--group")
-        venue_cell = kind.select_one(".table-schedule-condensed__table-cell--venue")
-        # Match-URL kommt aus dem onclick="window.location.href='...'" der Mittelzelle
-        center_cell = kind.select_one(
-            ".table-schedule-condensed__table-cell.u-text-center.has--link"
-        )
-
-        spiel = Spiel(
-            datum_text=aktuelles_datum_text,
-            datum_iso=aktuelles_datum_iso,
-            heim=_text(heim_link.select_one(".mc-lite__team--desktop")) if heim_link else "",
-            gast=_text(gast_link.select_one(".mc-lite__team--desktop")) if gast_link else "",
-            liga=_text(liga_cell.select_one(".mc-lite__team--desktop")) if liga_cell else "",
-            saison_slug=team.saison_slug,
-            saison_art=team.saison_art,
-            team_slug=team.team_slug,
-        )
-        spiel.altersklasse, spiel.geschlecht = parse_altersklasse_geschlecht(spiel.liga)
-
-        # Heim/Auswärts UND Anzeigename: Wir matchen den Heim/Gast-Link
-        # exakt gegen die Team-URL der aktuellen MTV-Mannschaft. Damit werden
-        # MTV1-vs-MTV2-Begegnungen (z.B. Bezirksliga-Spielfeste) korrekt
-        # zugeordnet — nicht nur auf den Verein, sondern auf die richtige Mannschaft.
-        mein_pfad = f"/club/{vereins_slug}/{team.saison_slug}/{team.liga_slug}/{team.team_slug}"
-        heim_href = heim_link.get("href", "") if heim_link else ""
-        gast_href = gast_link.get("href", "") if gast_link else ""
-
-        if heim_href == mein_pfad:
-            spiel.ha_mtv = "Heim"
-        elif gast_href == mein_pfad:
-            spiel.ha_mtv = "Auswärts"
-        else:
-            # Fallback (sollte selten greifen): Verein-Match
-            if heim_href.startswith(f"/club/{vereins_slug}/"):
-                spiel.ha_mtv = "Heim"
-            else:
-                spiel.ha_mtv = "Auswärts"
-
-        # Ergebnis vs. Uhrzeit
-        if time_wrapper is not None:
-            wrapper_klassen = time_wrapper.get("class", [])
-            if "table-schedule-condensed__time-wrapper--final" in wrapper_klassen:
-                spiel.ergebnis, spiel.halbzeit = _parse_ergebnis(time_wrapper)
-                spiel.gespielt = bool(spiel.ergebnis)
-            else:
-                # Zukunft-Spiel: nur Uhrzeit drin
-                zeit_span = time_wrapper.select_one(".table-schedule-condensed__time")
-                spiel.uhrzeit = _text(zeit_span)
-
-        # Spielort: nur bei zukünftigen Spielen erfassen (User-Wunsch).
-        # Heuristik: leer bei gespielten, gefüllt bei ungespielten.
-        if not spiel.gespielt and venue_cell is not None:
-            ort_link = venue_cell.find("a")
-            if ort_link:
-                spiel.spielort = _text(ort_link)
-                spiel.spielort_url = ort_link.get("href", "")
-            else:
-                spiel.spielort = _text(venue_cell)
-
-        # Quell-URL aus onclick parsen
-        if center_cell is not None:
-            onclick = center_cell.get("onclick", "")
-            url_match = re.search(r"window\.location\.href\s*=\s*'([^']+)'", onclick)
-            if url_match:
-                pfad = url_match.group(1).split("#")[0]
-                spiel.quell_url = basis_url + pfad
-
-        # Anzeigename der MTV-Mannschaft: Wenn MTV Heim → Heim-Name, sonst Gast-Name.
-        # Damit unterscheiden wir "Moerser TV" von "Moerser TV 2" korrekt.
-        spiel.mannschaft = spiel.heim if spiel.ha_mtv == "Heim" else spiel.gast
-
-        # Eindeutiges Label bauen: viele MTV-Teams heißen schlicht "Moerser TV"
-        # (z.B. mehrere MU10-Mannschaften); erst die Liga macht sie unterscheidbar.
-        if spiel.mannschaft and spiel.liga:
-            spiel.mannschaft_label = f"{spiel.mannschaft} | {spiel.liga}"
-        else:
-            spiel.mannschaft_label = spiel.mannschaft or spiel.team_slug
-
-        spiele.append(spiel)
-
-    return spiele
-
-
-# ---------------------------------------------------------------------------
-# Saison-Filter
-# ---------------------------------------------------------------------------
-
-def filter_teams_nach_saison(teams: list[Team], saison_mode: str,
-                              heute: date) -> list[Team]:
-    patterns = aktuelle_saison_patterns(saison_mode, heute)
-    return [t for t in teams if saison_passt(t, patterns)]
+    # Liganamen und Spielorte gesammelt nachschlagen (spart viele Requests)
+    ligen = http.get_nach_id("/league", {m.get("leagueId") for _, m in roh}, locale="de")
+    orte = http.get_nach_id("/venue", {m.get("venueId") for _, m in roh})
+    spiele = [baue_spiel(m, team, ligen, orte, basis_url) for team, m in roh]
+    return [s for s in spiele if in_aktueller_saison(s, heute)], nicht_geladen
 
 
 # ---------------------------------------------------------------------------
@@ -636,6 +539,7 @@ def export_html(df: pd.DataFrame, pfad: Path, template_dir: Path,
         mask = (
             (df["Datum (ISO)"].astype(str) >= heute_iso)
             & (df["Datum (ISO)"].astype(str) <= ende_iso)
+            & (df["Ergebnis"] != TEXT_ABGESAGT)  # Absagen nicht ankündigen
         )
         woche = df[mask].sort_values(["Datum (ISO)", "Uhrzeit"], na_position="last")
         for s in woche.to_dict(orient="records"):
@@ -799,65 +703,46 @@ def main() -> int:
              if args.datum else date.today())
     logging.info("Bezugsdatum: %s (Saison-Modus: %s)", heute, args.saison)
 
-    http = WHVHttp(
-        basis_url=config["basis_url"],
-        user_agent=scraping_cfg["user_agent"],
-        pause_sekunden=float(scraping_cfg["pause_sekunden"]),
-        timeout=int(scraping_cfg["timeout_sekunden"]),
-        retries=int(scraping_cfg["retries"]),
-    )
-
-    # 1) Vereinsseite holen + Teams extrahieren
-    vereins_url = f"/club/{verein_cfg['slug']}"
-    logging.info("Lade Vereinsseite: %s", vereins_url)
-    vereins_html = http.get(vereins_url)
-    teams = parse_vereinsseite(vereins_html, verein_cfg["slug"], config["basis_url"])
-    logging.info("Vereinsseite enthält %s Mannschafts-Einträge (über alle Saisons).", len(teams))
-
-    # 2) Saison-Filter
-    teams = filter_teams_nach_saison(teams, args.saison, heute)
-    logging.info("Nach Saison-Filter (%s): %s Mannschaften", args.saison, len(teams))
-    for t in teams:
-        logging.debug("  → %s | %s | %s", t.saison_slug, t.liga_slug, t.team_slug)
-
-    if args.dry_run:
-        print(f"\n{len(teams)} Mannschaften für Saison-Modus '{args.saison}':\n")
-        for t in teams:
-            print(f"  • {t.saison_slug:30s}  {t.liga_slug}")
-        return 0
-
-    if not teams:
-        logging.warning("Keine Mannschaften gefunden — Filter zu eng?")
-        return 1
-
-    # 3) Pro Team den Spielplan ziehen
-    alle_spiele: list[Spiel] = []
-    nicht_geladen: list[Team] = []
-    for i, team in enumerate(teams, start=1):
-        logging.info("[%s/%s] Lade Spielplan: %s", i, len(teams), team.team_slug)
-        try:
-            html_text = http.get(team.url)
-        except RuntimeError as exc:
-            logging.error("  -> Spielplan konnte nicht geladen werden: %s", exc)
-            nicht_geladen.append(team)
-            continue
-        spiele = parse_team_seite(
-            html_text, team, verein_cfg["slug"], config["basis_url"],
+    user_agent = scraping_cfg["user_agent"]
+    timeout = int(scraping_cfg["timeout_sekunden"])
+    try:
+        vereins_url = f"{config['basis_url']}/club/{verein_cfg['club_id']}"
+        http = WHVHttp(
+            api_url=config["api_url"],
+            token=hole_token(vereins_url, user_agent, timeout),
+            user_agent=user_agent,
+            pause_sekunden=float(scraping_cfg["pause_sekunden"]),
+            timeout=timeout,
+            retries=int(scraping_cfg["retries"]),
         )
-        logging.info("  -> %s Spiele", len(spiele))
-        alle_spiele.extend(spiele)
+
+        # 1) Mannschaften der gewünschten Saison holen
+        teams = lade_teams(http, verein_cfg["club_id"], saison_arten(args.saison, heute))
+        logging.info("%s Mannschaften gefunden", len(teams))
+
+        if args.dry_run:
+            print(f"\n{len(teams)} Mannschaften für Saison-Modus '{args.saison}':\n")
+            for t in teams:
+                print(f"  • {t.saison_art:5s}  {t.name:20s}  {t.liga}")
+            return 0
+
+        # 2) Pro Team den Spielplan ziehen
+        alle_spiele, nicht_geladen = lade_spiele(http, teams, config["basis_url"], heute)
+    except RuntimeError as exc:
+        logging.error("Abbruch: %s", exc)
+        return 1
 
     logging.info("Gesamt: %s Spiele aus %s/%s Mannschaften",
                  len(alle_spiele), len(teams) - len(nicht_geladen), len(teams))
     if nicht_geladen:
         logging.warning("Nicht abrufbar (%s Teams):", len(nicht_geladen))
         for t in nicht_geladen:
-            logging.warning("  - %s | %s", t.liga_slug, t.url)
+            logging.warning("  - %s | %s", t.name, t.liga)
     if not alle_spiele:
-        logging.warning("Keine Spiele extrahiert. Abbruch.")
+        logging.warning("Keine Spiele gefunden. Abbruch.")
         return 1
 
-    # 4) Exporte schreiben
+    # 3) Exporte schreiben
     args.output.mkdir(parents=True, exist_ok=True)
     df = spiele_zu_dataframe(alle_spiele)
     generiert_am = datetime.now()

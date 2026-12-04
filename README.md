@@ -1,8 +1,8 @@
 # MTV-Spielplan-Scraper
 
 Holt automatisch alle Spielpaarungen sämtlicher Moerser-TV-Mannschaften
-(Erwachsene + Jugend, Feld + Halle) von der offiziellen WHV-Webseite
-[whv.hockey.de](https://whv.hockey.de) und exportiert sie als
+(Erwachsene + Jugend, Feld + Halle) über die Daten-Schnittstelle des
+Hockey-Portals ([whv.hockey.de](https://whv.hockey.de)) und exportiert sie als
 **CSV**, **XLSX** und **HTML**.
 
 ## Überblick
@@ -15,7 +15,7 @@ MTV_Spielinformationen/
 ├── smoke_test.py           # Offline-Test gegen samples/
 ├── templates/
 │   └── index.html.j2       # Jinja2-Template für die HTML-Übersicht
-├── samples/                # Reale HTML-Snapshots (Phase-0-Recherche)
+├── samples/                # api_beispiel.json für den Test; HTML-Dateien = altes Portal
 └── exports/                # Wird beim ersten Lauf angelegt
 ```
 
@@ -32,6 +32,14 @@ pip install -r requirements.txt
 > ```cmd
 > set PYTHONUTF8=1
 > ```
+
+## API-Schlüssel
+
+Seit dem Portal-Umbau am 24.11.2026 gibt es die Spieldaten nur noch mit
+Zugangsschlüssel. Das Skript liest dafür bei jedem Lauf den Schlüssel der
+WHV-Webseite aus. Die Abfrage ist uns erlaubt (Auskunft vom Dezember 2026),
+einen eigenen Schlüssel gibt es nicht. Einzurichten ist nichts; der Schlüssel
+wird weder gespeichert noch ins Repo geschrieben.
 
 ## Bedienung
 
@@ -59,8 +67,7 @@ python whv_mtv_scraper.py --datum 2026-12-15 --saison auto
 ```
 
 Der Scraper hält automatisch **1 Sekunde Pause** zwischen Requests und
-nutzt einen erkennbaren User-Agent (siehe `config.yaml`). Er respektiert
-die [robots.txt](https://whv.hockey.de/robots.txt) (nur `/admin/` ist gesperrt).
+nutzt einen erkennbaren User-Agent (siehe `config.yaml`).
 
 ## Was wird ausgegeben?
 
@@ -83,17 +90,17 @@ Im `--output`-Ordner entstehen pro Lauf:
 | Altersklasse | `Herren`, `Damen`, `Senioren`, `U10`, `U14` … | Aus Liganamen — bei U-Klassen ohne Geschlechtspräfix |
 | Geschlecht | `männlich` / `weiblich` | Aus Liganamen (bei U-Klassen aus M/W-Präfix) |
 | Mannschaft (eindeutig) | `Moerser TV 2 \| WHV 2. Verbandsliga Feld Gruppe B Herren` | Garantiert eindeutiges Label |
-| Team-ID | `moerser-tv-2-42819-7277` | Technischer Slug aus der WHV-URL |
+| Team-ID | `53214` | Nummer aus der WHV-URL (`/team/53214`) |
 | H/A | `Heim` / `Auswärts` | Aus Sicht des MTV |
 | Heim | `Crefelder SV` | |
 | Gast | `Moerser TV` | |
-| Ergebnis | `5 : 1` | Leer bei kommenden Spielen |
+| Ergebnis | `5 : 1` | Leer bei kommenden Spielen, `abgesagt` bei Absagen |
 | Halbzeit | `2 : 0` | Falls verfügbar |
 | Liga | `WHV 1. Verbandsliga Feld Gruppe C Herren` | |
 | Saison | `Feld` / `Halle` | |
 | Spielort | `Bezirkssportanlage Mitte` | Leer bei vergangenen Spielen (nicht relevant) |
 | Spielort-Link | Google-Maps-URL | |
-| Spiel-URL | Link zum WHV-Spielbericht | |
+| Spiel-URL | Link zur WHV-Spielseite | |
 
 ### Filter in der HTML-Übersicht
 
@@ -114,21 +121,16 @@ Mit Kombi z.B.: *Teamname = "Moerser TV"* + *Altersklasse = "Damen"* → nur die
 
 Drei Schritte:
 
-1. **Vereinsseite holen**: `GET /club/moerser-turnverein-1850-mtv` →
-   alle `<a href>`-Links matchen das Schema
-   `/club/<verein>/<saison>/<liga>/<team>` und werden eingesammelt.
-2. **Saison-Filter**: Anhand des aktuellen Datums (oder `--datum`) werden
-   nur die Saison-Slugs der gewünschten Saison(en) behalten.
-3. **Pro Mannschaft Spielplan holen**: Die Team-Seite enthält den
-   **kompletten Saison-Spielplan** als statisches HTML. Felder werden
-   per BeautifulSoup über die Klassen `table-schedule-condensed__*`
-   extrahiert.
+1. **Mannschaften holen**: `/team?clubId=414`, gefiltert nach Feld oder Halle.
+2. **Pro Mannschaft den Spielplan holen**: `/match?teamIds=...`. Liganamen und
+   Spielorte werden danach gesammelt nachgeschlagen.
+3. **Saison-Filter**: Spiele aus Vorjahren fliegen anhand des Datums raus.
 
 ## Designentscheidungen
 
 | Wahl | Warum | Alternative |
 |---|---|---|
-| `requests` + `BeautifulSoup` | WHV-Seite ist server-rendered, ~50 Requests, kein JS-Rendering nötig | Playwright (unnötiger Overhead) |
+| `requests` + API | Schnell, wenig Code, liefert fertige Daten | Playwright (Browser fernsteuern: geht ohne Schlüssel, aber langsamer) |
 | Single-File-Skript | Übersichtlich, leicht zu lesen | Multi-Module (Overengineering für MVP) |
 | `pandas` + `openpyxl` | Multi-Sheet-XLSX-Export ist trivial | Reines `csv`-Modul (zu wenig) |
 | YAML-Config | Lesbar, kommentiert | TOML (auch fein, aber Spec sagt YAML) |
@@ -137,15 +139,15 @@ Drei Schritte:
 
 ## Test ohne Internet
 
-Mit `samples/` liegen reale HTML-Snapshots im Repo. Der Smoke-Test
-parst die offline und prüft, ob der Code greift:
+Der Smoke-Test prüft die Auswertung mit Beispieldaten aus
+`samples/api_beispiel.json`, ohne Internet und ohne Schlüssel:
 
 ```bash
 python smoke_test.py
 ```
 
-Erwartet u.a.: 117 Mannschaften gefunden, 14 Spiele in der 1. VL Herren,
-7 gespielt + 7 kommend.
+Die Beispieldaten sind von Hand gebaut (Feldnamen aus dem WHV-Frontend
+abgelesen), kein echter Mitschnitt.
 
 Der Smoke-Test läuft auch im GitHub-Workflow **vor** dem Live-Scrape.
 Schlägt er fehl (z.B. weil eine Code-Änderung den Parser bricht), wird
